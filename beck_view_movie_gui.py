@@ -448,8 +448,7 @@ class GroupLayout(ttk.Frame):
             return
 
         command = self.build_command()
-        self.log("Beck-View-Movie-GUI - Beck-View-Movie wird mit folgenden Parametern "
-                 f"gestartet: {command}\n")
+        self.log("Beck-View-Movie-GUI - Beck-View-Movie wird mit folgenden Parametern gestartet: {" ".join(command)}\n")
 
         popen_kwargs: dict = dict(
             stdout=subprocess.PIPE,

@@ -9,9 +9,11 @@ Im Modus "Automatisch" wird der Dark-Mode von macOS, Windows und Linux
 (GNOME/KDE) erkannt und das Theme bei Änderung zur Laufzeit umgeschaltet.
 """
 
+import io
 import json
 import platform
 import queue
+import re
 import signal
 import subprocess
 import sys
@@ -391,13 +393,26 @@ class SubprocessOutput(ttk.Labelframe):
                                         takefocus=False, state="disabled",
                                         **themed_text_colors())
         self.text_output.grid(row=0, column=0, padx=10, pady=10, sticky=tk.NSEW)
+        self._overwrite_last_line = False  # gesetzt, wenn zuletzt ein \r empfangen wurde
 
         self.grid_rowconfigure(0, weight=1)
         self.grid_columnconfigure(0, weight=1)
 
+    _ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
     def append(self, text: str):
+        """Hängt Text an. Ein Wagenrücklauf (\\r, wie ihn tqdm für den Fortschrittsbalken
+        sendet) bewirkt, dass der nächste Text die aktuelle letzte Zeile ersetzt."""
+        text = self._ANSI_ESCAPE.sub("", text).replace("\r\n", "\n")
         self.text_output.configure(state="normal")
-        self.text_output.insert(tk.END, text)
+        for part in re.split(r"(\r)", text):
+            if part == "\r":
+                self._overwrite_last_line = True
+            elif part:
+                if self._overwrite_last_line:
+                    self.text_output.delete("end-1c linestart", "end-1c")
+                    self._overwrite_last_line = False
+                self.text_output.insert(tk.END, part)
         self.text_output.see(tk.END)
         self.text_output.configure(state="disabled")
 
@@ -561,16 +576,12 @@ class GroupLayout(ttk.Frame):
             return
 
         command = self.build_command()
-        self.log(
-            f"Beck-View-Movie-GUI - Beck-View-Movie wird mit folgenden Parametern gestartet: {' '.join(command)}\n")
+        self.log(f"Beck-View-Movie-GUI - Beck-View-Movie wird mit folgenden Parametern gestartet: {' '.join(command)}\n")
 
         popen_kwargs: dict = dict(
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,  # stderr in denselben Strom, sonst Pipe-Stau
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            bufsize=1,
+            # Binärmodus: dekodiert wird im Reader-Thread, damit \r (tqdm) erhalten bleibt
         )
         if IS_WINDOWS:
             popen_kwargs["creationflags"] = (subprocess.HIGH_PRIORITY_CLASS
@@ -599,7 +610,11 @@ class GroupLayout(ttk.Frame):
         """Läuft im Hintergrund: liest zeilenweise und meldet am Ende den Return-Code."""
         try:
             assert process.stdout is not None
-            for line in process.stdout:
+            # newline="" verhindert, dass \r in \n umgewandelt wird (Standard im Textmodus).
+            # Zeilen enden hier weiterhin an \r, \n oder \r\n, werden aber unverändert geliefert.
+            reader = io.TextIOWrapper(process.stdout, encoding="utf-8",
+                                      errors="replace", newline="")
+            for line in reader:
                 out_queue.put(("line", line))
         finally:
             out_queue.put(("done", process.wait()))
